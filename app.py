@@ -1,10 +1,10 @@
 
 import streamlit as st
 import pandas as pd
+from pathlib import Path
 
 # ---------------------------------
-# FLOOD RESILIENCE AI
-# Initial MVP - Version 1.0
+# FLOOD RESILIENCE AI - MVP 1.1
 # ---------------------------------
 
 st.set_page_config(
@@ -13,77 +13,137 @@ st.set_page_config(
     layout="wide"
 )
 
-# ---------------------------------
-# APPLICATION TITLE
-# ---------------------------------
+DATA_FILE = Path("data/sample_communities.csv")
 
 st.title("🌊 FloodResilience AI")
 st.subheader(
     "AI-Powered Flood Resilience and Community Support System"
 )
-
 st.caption(
-    "Supporting community vulnerability assessment "
-    "and disaster resilience planning in Khyber Pakhtunkhwa, Pakistan."
+    "Community vulnerability assessment and disaster resilience "
+    "planning in Khyber Pakhtunkhwa, Pakistan."
 )
 
 # ---------------------------------
-# KP DISTRICTS
+# DISTRICTS
 # ---------------------------------
 
 districts = [
     "Swat", "Peshawar", "Nowshera", "Charsadda",
     "Mardan", "Kohat", "Bannu", "D.I. Khan",
-    "Dir Lower", "Dir Upper", "Chitral Lower",
-    "Chitral Upper", "Mansehra", "Abbottabad",
+    "Dir Lower", "Dir Upper", "Lower Chitral",
+    "Upper Chitral", "Mansehra", "Abbottabad",
     "Battagram", "Buner", "Shangla", "Karak",
     "Lakki Marwat", "Tank", "Kurram", "Orakzai",
     "Khyber", "Mohmand", "Bajaur",
     "North Waziristan", "South Waziristan Upper",
     "South Waziristan Lower", "Hangu", "Haripur",
-    "Swabi", "Torghar", "Kohistan Upper",
-    "Kohistan Lower", "Kolai-Palas"
+    "Swabi", "Torghar", "Upper Kohistan",
+    "Lower Kohistan", "Kolai-Palas"
 ]
 
 # ---------------------------------
-# SAMPLE COMMUNITY DATA
+# LOAD CSV DATA
 # ---------------------------------
 
-sample_data = pd.DataFrame([
-    {
-        "District": "Swat",
-        "Community": "Sample Village A",
-        "Households": 250,
-        "Affected": 120,
-        "Damaged": 80,
-        "Vulnerable": 65,
-        "Food": 90,
-        "Water": 110,
-        "Shelter": 65
-    },
-    {
-        "District": "Nowshera",
-        "Community": "Sample Village B",
-        "Households": 300,
-        "Affected": 180,
-        "Damaged": 100,
-        "Vulnerable": 95,
-        "Food": 140,
-        "Water": 150,
-        "Shelter": 100
-    },
-    {
-        "District": "Chitral Lower",
-        "Community": "Sample Village C",
-        "Households": 180,
-        "Affected": 75,
-        "Damaged": 35,
-        "Vulnerable": 40,
-        "Food": 55,
-        "Water": 60,
-        "Shelter": 30
-    }
-])
+required_columns = [
+    "community", "district", "households", "population",
+    "flood_exposure", "housing_damage",
+    "social_vulnerability", "essential_services_need",
+    "livelihood_loss"
+]
+
+try:
+    sample_data = pd.read_csv(DATA_FILE)
+
+    missing = [
+        col for col in required_columns
+        if col not in sample_data.columns
+    ]
+
+    if missing:
+        st.error(f"CSV is missing columns: {missing}")
+        st.stop()
+
+    # Standardize column names for the application
+    sample_data = sample_data.rename(columns={
+        "community": "Community",
+        "district": "District",
+        "households": "Households",
+        "population": "Population",
+        "flood_exposure": "Flood Exposure",
+        "housing_damage": "Housing Damage",
+        "social_vulnerability": "Social Vulnerability",
+        "essential_services_need": "Essential Services Need",
+        "livelihood_loss": "Livelihood Loss"
+    })
+
+    sample_data["Data Source"] = "Simulated Sample"
+
+except FileNotFoundError:
+    st.error(
+        "Sample dataset not found. Please check "
+        "data/sample_communities.csv in your GitHub repository."
+    )
+    st.stop()
+
+# ---------------------------------
+# SESSION STORAGE
+# ---------------------------------
+
+if "assessments" not in st.session_state:
+    st.session_state.assessments = []
+
+manual_data = pd.DataFrame(st.session_state.assessments)
+
+if not manual_data.empty:
+    all_data = pd.concat(
+        [sample_data, manual_data],
+        ignore_index=True
+    )
+else:
+    all_data = sample_data.copy()
+
+# ---------------------------------
+# VULNERABILITY SCORING
+# ---------------------------------
+
+def calculate_score(row):
+    score = (
+        row["Flood Exposure"] * 0.30
+        + row["Social Vulnerability"] * 0.40
+        + row["Essential Services Need"] * 0.30
+    )
+
+    return round(max(0, min(score, 100)), 2)
+
+
+def vulnerability_level(score):
+    if score >= 75:
+        return "Very High"
+    elif score >= 50:
+        return "High"
+    elif score >= 25:
+        return "Moderate"
+    return "Low"
+
+
+all_data["Vulnerability Score"] = all_data.apply(
+    calculate_score, axis=1
+)
+
+all_data["Risk Level"] = all_data[
+    "Vulnerability Score"
+].apply(vulnerability_level)
+
+# Estimated counts derived from reported percentages
+all_data["Estimated Affected Households"] = (
+    all_data["Households"] * all_data["Flood Exposure"] / 100
+).round().astype(int)
+
+all_data["Estimated Damaged Houses"] = (
+    all_data["Households"] * all_data["Housing Damage"] / 100
+).round().astype(int)
 
 # ---------------------------------
 # SIDEBAR
@@ -104,9 +164,13 @@ page = st.sidebar.radio(
 
 st.sidebar.divider()
 
+available_districts = sorted(
+    set(districts + all_data["District"].dropna().tolist())
+)
+
 district = st.sidebar.selectbox(
     "Select KP District",
-    ["All Districts"] + districts
+    ["All Districts"] + available_districts
 )
 
 # ---------------------------------
@@ -114,62 +178,11 @@ district = st.sidebar.selectbox(
 # ---------------------------------
 
 if district == "All Districts":
-    filtered = sample_data.copy()
+    filtered = all_data.copy()
 else:
-    filtered = sample_data[
-        sample_data["District"] == district
+    filtered = all_data[
+        all_data["District"] == district
     ].copy()
-
-# ---------------------------------
-# VULNERABILITY SCORING
-# ---------------------------------
-
-def calculate_score(row):
-    households = max(row["Households"], 1)
-
-    exposure = (
-        row["Affected"] / households
-    ) * 100
-
-    social = (
-        row["Vulnerable"] / households
-    ) * 100
-
-    service_needs = (
-        (
-            row["Food"] +
-            row["Water"] +
-            row["Shelter"]
-        ) / (3 * households)
-    ) * 100
-
-    score = (
-        exposure * 0.30 +
-        social * 0.40 +
-        service_needs * 0.30
-    )
-
-    return round(min(score, 100), 2)
-
-
-def vulnerability_level(score):
-    if score >= 75:
-        return "Very High"
-    elif score >= 50:
-        return "High"
-    elif score >= 25:
-        return "Moderate"
-    return "Low"
-
-
-if not filtered.empty:
-    filtered["Vulnerability Score"] = filtered.apply(
-        calculate_score, axis=1
-    )
-
-    filtered["Risk Level"] = filtered[
-        "Vulnerability Score"
-    ].apply(vulnerability_level)
 
 # ---------------------------------
 # DASHBOARD
@@ -181,37 +194,30 @@ if page == "Dashboard":
 
     col1, col2, col3, col4 = st.columns(4)
 
-    col1.metric(
-        "Communities",
-        len(filtered)
-    )
+    col1.metric("Communities", len(filtered))
 
     col2.metric(
-        "Affected Households",
-        int(filtered["Affected"].sum())
+        "Estimated Affected Households",
+        int(filtered["Estimated Affected Households"].sum())
     )
 
     col3.metric(
-        "Damaged Houses",
-        int(filtered["Damaged"].sum())
+        "Estimated Damaged Houses",
+        int(filtered["Estimated Damaged Houses"].sum())
     )
 
-    high_risk = (
-        filtered["Risk Level"].isin(
-            ["High", "Very High"]
-        ).sum()
-    )
+    high_risk = filtered["Risk Level"].isin(
+        ["High", "Very High"]
+    ).sum()
 
-    col4.metric(
-        "High-Risk Communities",
-        int(high_risk)
-    )
+    col4.metric("High-Risk Communities", int(high_risk))
 
     st.divider()
 
     st.subheader("Community Vulnerability Overview")
 
     if not filtered.empty:
+
         st.dataframe(
             filtered,
             use_container_width=True,
@@ -220,20 +226,22 @@ if page == "Dashboard":
 
         st.subheader("Vulnerability Scores")
 
-        chart_data = filtered.set_index(
-            "Community"
-        )["Vulnerability Score"]
-
-        st.bar_chart(chart_data)
-    else:
-        st.info(
-            "No sample records for this district. "
-            "Add an assessment to begin."
+        st.bar_chart(
+            filtered.set_index("Community")["Vulnerability Score"]
         )
 
+        st.subheader("Risk Level Distribution")
+
+        risk_counts = filtered["Risk Level"].value_counts()
+
+        st.bar_chart(risk_counts)
+
+    else:
+        st.info("No community records available for this district.")
+
     st.caption(
-        "Demonstration data only. Figures are simulated, "
-        "not verified field observations."
+        "Sample data is simulated. Estimated counts are derived "
+        "from percentages and are not verified field observations."
     )
 
 # ---------------------------------
@@ -247,62 +255,39 @@ elif page == "Community Assessment":
     with st.form("community_form"):
 
         selected_district = st.selectbox(
-            "District",
-            districts
+            "District", available_districts
         )
 
-        community = st.text_input(
-            "Village / Community Name"
-        )
+        community = st.text_input("Village / Community Name")
 
         households = st.number_input(
-            "Total Households",
-            min_value=1,
-            value=100
+            "Total Households", min_value=1, value=100
         )
 
-        affected = st.number_input(
-            "Affected Households",
-            min_value=0,
-            max_value=int(households),
-            value=30
+        population = st.number_input(
+            "Total Population", min_value=1, value=500
         )
 
-        damaged = st.number_input(
-            "Damaged Houses",
-            min_value=0,
-            max_value=int(households),
-            value=15
+        st.subheader("Community Vulnerability Indicators")
+
+        exposure = st.slider(
+            "Flood Exposure (%)", 0, 100, 50
         )
 
-        vulnerable = st.number_input(
-            "Vulnerable Households",
-            min_value=0,
-            max_value=int(households),
-            value=20
+        damage = st.slider(
+            "Housing Damage (%)", 0, 100, 30
         )
 
-        st.subheader("Community Needs")
-
-        food = st.number_input(
-            "Households needing food",
-            min_value=0,
-            max_value=int(households),
-            value=20
+        social = st.slider(
+            "Social Vulnerability (%)", 0, 100, 40
         )
 
-        water = st.number_input(
-            "Households needing clean water",
-            min_value=0,
-            max_value=int(households),
-            value=25
+        services = st.slider(
+            "Essential Services Need (%)", 0, 100, 40
         )
 
-        shelter = st.number_input(
-            "Households needing shelter",
-            min_value=0,
-            max_value=int(households),
-            value=15
+        livelihood = st.slider(
+            "Livelihood Loss (%)", 0, 100, 30
         )
 
         submitted = st.form_submit_button(
@@ -314,46 +299,30 @@ elif page == "Community Assessment":
         if not community.strip():
             st.error("Please enter a community name.")
 
-        elif (
-            affected > households or
-            damaged > households or
-            vulnerable > households or
-            food > households or
-            water > households or
-            shelter > households
-        ):
-            st.error(
-                "Household counts cannot exceed total households."
-            )
-
         else:
 
-            new_record = pd.DataFrame([{
+            new_record = {
                 "District": selected_district,
-                "Community": community,
-                "Households": households,
-                "Affected": affected,
-                "Damaged": damaged,
-                "Vulnerable": vulnerable,
-                "Food": food,
-                "Water": water,
-                "Shelter": shelter
-            }])
+                "Community": community.strip(),
+                "Households": int(households),
+                "Population": int(population),
+                "Flood Exposure": exposure,
+                "Housing Damage": damage,
+                "Social Vulnerability": social,
+                "Essential Services Need": services,
+                "Livelihood Loss": livelihood,
+                "Data Source": "Manual Assessment"
+            }
 
-            if "assessments" not in st.session_state:
-                st.session_state.assessments = []
-
-            st.session_state.assessments.append(
-                new_record.to_dict("records")[0]
-            )
+            st.session_state.assessments.append(new_record)
 
             st.success(
                 "Community assessment submitted successfully!"
             )
 
             st.info(
-                "This initial version stores new records "
-                "in the current application session only."
+                "The assessment is currently stored in the "
+                "active application session only."
             )
 
 # ---------------------------------
@@ -370,24 +339,38 @@ elif page == "Vulnerability Analysis":
 
             st.subheader(row["Community"])
 
+            st.write("District:", row["District"])
+
             st.metric(
                 "Vulnerability Score",
                 f'{row["Vulnerability Score"]}/100'
             )
 
-            st.write(
-                "Risk Level:",
-                row["Risk Level"]
-            )
+            st.write("Risk Level:", row["Risk Level"])
 
             st.progress(
                 int(row["Vulnerability Score"])
             )
 
+            st.write(
+                "Flood Exposure:",
+                f'{row["Flood Exposure"]}%'
+            )
+
+            st.write(
+                "Social Vulnerability:",
+                f'{row["Social Vulnerability"]}%'
+            )
+
+            st.write(
+                "Essential Services Need:",
+                f'{row["Essential Services Need"]}%'
+            )
+
             st.divider()
 
     else:
-        st.info("No sample records available.")
+        st.info("No community records available.")
 
 # ---------------------------------
 # NEEDS ASSESSMENT
@@ -400,17 +383,21 @@ elif page == "Needs Assessment":
     if not filtered.empty:
 
         needs = pd.DataFrame({
-            "Need": [
-                "Food",
-                "Clean Water",
-                "Shelter"
+            "Indicator": [
+                "Essential Services Need",
+                "Livelihood Loss",
+                "Housing Damage"
             ],
-            "Households": [
-                filtered["Food"].sum(),
-                filtered["Water"].sum(),
-                filtered["Shelter"].sum()
+            "Average Percentage": [
+                filtered["Essential Services Need"].mean(),
+                filtered["Livelihood Loss"].mean(),
+                filtered["Housing Damage"].mean()
             ]
         })
+
+        needs["Average Percentage"] = (
+            needs["Average Percentage"].round(2)
+        )
 
         st.dataframe(
             needs,
@@ -419,16 +406,16 @@ elif page == "Needs Assessment":
         )
 
         st.bar_chart(
-            needs.set_index("Need")
+            needs.set_index("Indicator")
         )
 
         st.warning(
-            "These are preliminary needs estimates "
-            "based on demonstration or submitted data."
+            "These are preliminary indicator estimates. "
+            "They do not represent verified relief requirements."
         )
 
     else:
-        st.info("No sample records available.")
+        st.info("No community records available.")
 
 # ---------------------------------
 # ABOUT PROJECT
@@ -439,8 +426,8 @@ elif page == "About Project":
     st.header("About FloodResilience AI")
 
     st.write("""
-    FloodResilience AI is an AI-powered community
-    assessment and disaster resilience support platform.
+    FloodResilience AI is an AI-powered community assessment
+    and disaster resilience support platform.
 
     The project focuses on Khyber Pakhtunkhwa, Pakistan.
 
@@ -454,8 +441,8 @@ elif page == "About Project":
     """)
 
     st.info(
-        "This is an initial MVP. It is a decision-support "
-        "prototype, not an operational flood warning system."
+        "This is an initial decision-support prototype, "
+        "not an operational flood forecasting or warning system."
     )
 
 st.divider()
