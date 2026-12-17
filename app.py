@@ -2,6 +2,7 @@
 import streamlit as st
 import pandas as pd
 from pathlib import Path
+from groq import Groq
 
 # ---------------------------------
 # FLOOD RESILIENCE AI - MVP 1.1
@@ -158,6 +159,7 @@ page = st.sidebar.radio(
         "Community Assessment",
         "Vulnerability Analysis",
         "Needs Assessment",
+        "AI Resilience Advisor",
         "About Project"
     ]
 )
@@ -416,6 +418,154 @@ elif page == "Needs Assessment":
 
     else:
         st.info("No community records available.")
+
+
+# ---------------------------------
+# AI RESILIENCE ADVISOR
+# ---------------------------------
+
+elif page == "AI Resilience Advisor":
+
+    st.header("🤖 AI Resilience Advisor")
+    st.write(
+        "Generate community-specific preparedness, response, and "
+        "recovery recommendations from the indicators in this prototype."
+    )
+
+    st.warning(
+        "Decision-support only. This tool does not issue official flood "
+        "warnings, verify field conditions, determine beneficiary eligibility, "
+        "or replace guidance from disaster-management authorities."
+    )
+
+    if filtered.empty:
+        st.info("No community records are available for the selected district.")
+    else:
+        community_options = filtered["Community"].astype(str).tolist()
+        selected_community = st.selectbox(
+            "Choose a community",
+            community_options,
+            key="advisor_community"
+        )
+
+        selected_rows = filtered[
+            filtered["Community"].astype(str) == selected_community
+        ]
+
+        if not selected_rows.empty:
+            record = selected_rows.iloc[0]
+
+            st.subheader(f'{record["Community"]} — {record["District"]}')
+            metric1, metric2, metric3 = st.columns(3)
+            metric1.metric("Vulnerability score", f'{record["Vulnerability Score"]}/100')
+            metric2.metric("Risk band", record["Risk Level"])
+            metric3.metric("Households", f'{int(record["Households"]):,}')
+
+            st.caption(f'Data source: {record["Data Source"]}')
+
+            if st.button("Generate AI Recommendations", type="primary"):
+                try:
+                    api_key = st.secrets["GROQ_API_KEY"]
+                except Exception:
+                    api_key = ""
+
+                if not api_key:
+                    st.error(
+                        "Groq API key is not configured. Add GROQ_API_KEY "
+                        "under your Streamlit app's Settings → Secrets."
+                    )
+                else:
+                    community_data = {
+                        "community": str(record["Community"]),
+                        "district": str(record["District"]),
+                        "households": int(record["Households"]),
+                        "population": int(record["Population"]),
+                        "flood_exposure_percent": float(record["Flood Exposure"]),
+                        "housing_damage_percent": float(record["Housing Damage"]),
+                        "social_vulnerability_percent": float(record["Social Vulnerability"]),
+                        "essential_services_need_percent": float(record["Essential Services Need"]),
+                        "livelihood_loss_percent": float(record["Livelihood Loss"]),
+                        "prototype_vulnerability_score": float(record["Vulnerability Score"]),
+                        "prototype_risk_band": str(record["Risk Level"]),
+                        "data_source": str(record["Data Source"])
+                    }
+
+                    prompt = f"""
+Prepare a concise, practical community flood-resilience advisory for
+Khyber Pakhtunkhwa, Pakistan, using only the indicators below.
+
+COMMUNITY INDICATORS:
+{community_data}
+
+Produce these sections:
+1. Risk interpretation: explain what the indicators suggest, without
+   presenting them as verified facts.
+2. Priority needs: identify the most pressing service, shelter, housing,
+   health, water/sanitation, protection, and livelihood concerns where
+   supported by the indicators.
+3. Immediate preparedness and response: give practical actions for the
+   next 24–72 hours, conditional on an actual emergency and official guidance.
+4. Early recovery: suggest realistic housing, livelihood, and service-restoration
+   actions.
+5. Coordination: specify what local authorities, community representatives,
+   and NGOs could verify or coordinate.
+6. Data gaps and verification: list field information that must be checked
+   before decisions are made.
+
+Use clear headings and actionable bullet points. Do not invent current
+conditions, locations of shelters, available supplies, casualty figures,
+weather forecasts, official warnings, or named service providers. Do not
+rank individual households or decide who receives aid. Make clear that
+the score is a prototype screening indicator, not a validated official index.
+If the data source is Simulated Sample, prominently state that the figures
+are simulated and recommendations are illustrative only.
+"""
+
+                    try:
+                        with st.spinner("Preparing community recommendations..."):
+                            client = Groq(api_key=api_key)
+                            completion = client.chat.completions.create(
+                                model="openai/gpt-oss-20b",
+                                messages=[
+                                    {
+                                        "role": "system",
+                                        "content": (
+                                            "You are a careful disaster-risk-reduction "
+                                            "and community-resilience planning assistant. "
+                                            "Be practical, cautious, locally relevant, "
+                                            "and transparent about uncertainty."
+                                        )
+                                    },
+                                    {"role": "user", "content": prompt}
+                                ],
+                                temperature=0.3,
+                                max_completion_tokens=1800
+                            )
+
+                        advice = completion.choices[0].message.content
+                        st.session_state["last_advice"] = advice
+                        st.session_state["last_advice_community"] = selected_community
+
+                    except Exception as error:
+                        st.error(
+                            "The AI service could not complete the request. "
+                            "Please try again. If the problem continues, check "
+                            "your Groq API key, model availability, and API limits."
+                        )
+                        st.caption(f"Technical detail: {error}")
+
+            if (
+                st.session_state.get("last_advice")
+                and st.session_state.get("last_advice_community") == selected_community
+            ):
+                st.divider()
+                st.subheader("AI-Generated Resilience Recommendations")
+                st.markdown(st.session_state["last_advice"])
+                st.caption(
+                    "Generated from the selected record only. Verify all "
+                    "recommendations with local authorities and field teams."
+                )
+
 
 # ---------------------------------
 # ABOUT PROJECT
