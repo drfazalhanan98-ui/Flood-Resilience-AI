@@ -539,7 +539,8 @@ are simulated and recommendations are illustrative only.
                                     {"role": "user", "content": prompt}
                                 ],
                                 temperature=0.3,
-                                max_completion_tokens=1800
+                                max_completion_tokens=1800,
+                                include_reasoning=False
                             )
 
                         advice = completion.choices[0].message.content
